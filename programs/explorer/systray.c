@@ -926,20 +926,61 @@ static void remove_taskbar_button( HWND hwnd )
 static void paint_taskbar_button( const DRAWITEMSTRUCT *dis )
 {
     RECT rect;
-    UINT flags = DC_TEXT;
     struct taskbar_button *win = find_taskbar_button( LongToHandle( dis->CtlID ));
+    HBRUSH hbrush;
+    HFONT hFont;
+    LOGFONTW lf;
+    COLORREF oldTextColor;
+    int textWidth, textHeight;
+    SIZE textSize;
 
     if (!win) return;
     GetClientRect( dis->hwndItem, &rect );
-    DrawFrameControl( dis->hDC, &rect, DFC_BUTTON, DFCS_BUTTONPUSH | DFCS_ADJUSTRECT |
-                      ((dis->itemState & ODS_SELECTED) ? DFCS_PUSHED : 0 ));
+    
     if (win->hwnd)
     {
+        DrawFrameControl( dis->hDC, &rect, DFC_BUTTON, DFCS_BUTTONPUSH | DFCS_ADJUSTRECT |
+                          ((dis->itemState & ODS_SELECTED) ? DFCS_PUSHED : 0 ));
+        UINT flags = DC_TEXT;
         flags |= win->active ? DC_ACTIVE : DC_INBUTTON;
         DrawCaptionTempW( win->hwnd, dis->hDC, &rect, 0, 0, NULL, flags );
     }
-    else  /* start button */
-        DrawCaptionTempW( 0, dis->hDC, &rect, 0, 0, start_label, flags | DC_INBUTTON | DC_ICON );
+    else  /* start button - modern style */
+    {
+        if (dis->itemState & ODS_SELECTED)
+        {
+            hbrush = CreateSolidBrush(RGB(70, 70, 70));
+            FillRect(dis->hDC, &rect, hbrush);
+            DeleteObject(hbrush);
+        }
+        else
+        {
+            hbrush = CreateSolidBrush(RGB(45, 45, 45));
+            FillRect(dis->hDC, &rect, hbrush);
+            DeleteObject(hbrush);
+        }
+        
+        RoundRect(dis->hDC, rect.left, rect.top, rect.right, rect.bottom, 6, 6);
+        
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0);
+        hFont = CreateFontIndirectW(&lf);
+        SelectObject(dis->hDC, hFont);
+        
+        GetTextExtentPoint32W(dis->hDC, start_label, lstrlenW(start_label), &textSize);
+        textWidth = textSize.cx;
+        textHeight = textSize.cy;
+        
+        int textX = rect.left + (rect.right - rect.left - textWidth) / 2;
+        int textY = rect.top + (rect.bottom - rect.top - textHeight) / 2;
+        
+        oldTextColor = SetTextColor(dis->hDC, RGB(255, 255, 255));
+        SetBkMode(dis->hDC, TRANSPARENT);
+        
+        TextOutW(dis->hDC, textX, textY, start_label, lstrlenW(start_label));
+        
+        SetTextColor(dis->hDC, oldTextColor);
+        DeleteObject(hFont);
+    }
 }
 
 static void click_taskbar_button( HWND button )

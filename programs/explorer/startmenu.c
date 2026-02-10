@@ -176,6 +176,23 @@ static BOOL shell_folder_is_empty(IShellFolder* folder)
     return TRUE;
 }
 
+static void add_menu_item_with_icon(HMENU menu, UINT id, LPCWSTR text, HICON icon)
+{
+    MENUITEMINFOW mii;
+    memset(&mii, 0, sizeof(mii));
+    mii.cbSize = sizeof(mii);
+    mii.fMask = MIIM_STRING | MIIM_ID | MIIM_BITMAP;
+    mii.wID = id;
+    mii.dwTypeData = (LPWSTR)text;
+    
+    if (icon)
+    {
+        mii.hbmpItem = HBMMENU_CALLBACK;
+    }
+    
+    InsertMenuItemW(menu, -1, TRUE, &mii);
+}
+
 /* add an individual file or folder to the menu, takes ownership of pidl */
 static struct menu_item* add_shell_item(struct menu_item* parent, LPITEMIDLIST pidl)
 {
@@ -399,6 +416,90 @@ LRESULT menu_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
     {
+    case WM_MEASUREITEM:
+        {
+            MEASUREITEMSTRUCT *mis = (MEASUREITEMSTRUCT *)lparam;
+            mis->itemWidth = 200;
+            mis->itemHeight = 32;
+            return TRUE;
+        }
+    case WM_DRAWITEM:
+        {
+            DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lparam;
+            HICON icon = NULL;
+            WCHAR text[256];
+            RECT textRect;
+            COLORREF oldTextColor, oldBkColor;
+            HFONT hFont;
+            LOGFONTW lf;
+            
+            if (dis->itemID == MENU_ID_RUN)
+                icon = LoadIconW(NULL, MAKEINTRESOURCEW(25));
+            else if (dis->itemID == MENU_ID_EXIT)
+                icon = LoadIconW(NULL, MAKEINTRESOURCEW(28));
+            
+            if (dis->itemAction & ODA_DRAWENTIRE)
+            {
+                FillRect(dis->hDC, &dis->rcItem, CreateSolidBrush(RGB(45, 45, 45)));
+                
+                if (icon)
+                {
+                    DrawIconEx(dis->hDC, dis->rcItem.left + 8, 
+                              dis->rcItem.top + (dis->rcItem.bottom - dis->rcItem.top - 16) / 2,
+                              icon, 16, 16, 0, NULL, DI_NORMAL);
+                }
+                
+                GetMenuStringW(GetMenu(hwnd), dis->itemID, text, ARRAY_SIZE(text), MF_BYCOMMAND);
+                
+                textRect.left = dis->rcItem.left + (icon ? 32 : 8);
+                textRect.top = dis->rcItem.top;
+                textRect.right = dis->rcItem.right;
+                textRect.bottom = dis->rcItem.bottom;
+                
+                SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0);
+                hFont = CreateFontIndirectW(&lf);
+                oldTextColor = SetTextColor(dis->hDC, RGB(255, 255, 255));
+                oldBkColor = SetBkMode(dis->hDC, TRANSPARENT);
+                
+                SelectObject(dis->hDC, hFont);
+                DrawTextW(dis->hDC, text, -1, &textRect, DT_SINGLELINE | DT_VCENTER);
+                
+                SetTextColor(dis->hDC, oldTextColor);
+                SetBkMode(dis->hDC, oldBkColor);
+                DeleteObject(hFont);
+            }
+            
+            if (dis->itemState & ODS_SELECTED)
+            {
+                FillRect(dis->hDC, &dis->rcItem, CreateSolidBrush(RGB(70, 70, 70)));
+                if (icon)
+                {
+                    DrawIconEx(dis->hDC, dis->rcItem.left + 8, 
+                              dis->rcItem.top + (dis->rcItem.bottom - dis->rcItem.top - 16) / 2,
+                              icon, 16, 16, 0, NULL, DI_NORMAL);
+                }
+                GetMenuStringW(GetMenu(hwnd), dis->itemID, text, ARRAY_SIZE(text), MF_BYCOMMAND);
+                
+                textRect.left = dis->rcItem.left + (icon ? 32 : 8);
+                textRect.top = dis->rcItem.top;
+                textRect.right = dis->rcItem.right;
+                textRect.bottom = dis->rcItem.bottom;
+                
+                SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0);
+                hFont = CreateFontIndirectW(&lf);
+                oldTextColor = SetTextColor(dis->hDC, RGB(255, 255, 255));
+                oldBkColor = SetBkMode(dis->hDC, TRANSPARENT);
+                
+                SelectObject(dis->hDC, hFont);
+                DrawTextW(dis->hDC, text, -1, &textRect, DT_SINGLELINE | DT_VCENTER);
+                
+                SetTextColor(dis->hDC, oldTextColor);
+                SetBkMode(dis->hDC, oldBkColor);
+                DeleteObject(hFont);
+            }
+            
+            return TRUE;
+        }
     case WM_INITMENUPOPUP:
         {
             HMENU hmenu = (HMENU)wparam;
@@ -451,6 +552,13 @@ void do_startmenu(HWND hwnd)
     RECT rc={0,0,0,0};
     TPMPARAMS tpm;
     WCHAR label[64];
+    HMENU hmenu;
+    HDC hdc;
+    HBRUSH hbrush_bg, hbrush_border;
+    HPEN hpen;
+    HWND menu_window;
+    RECT menu_rect;
+    DWORD dw_style;
 
     destroy_menus();
 
@@ -491,9 +599,10 @@ void do_startmenu(HWND hwnd)
 
     LoadStringW(NULL, IDS_RUN, label, ARRAY_SIZE(label));
     mii.cbSize = sizeof(mii);
-    mii.fMask = MIIM_STRING|MIIM_ID;
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
     mii.dwTypeData = label;
     mii.wID = MENU_ID_RUN;
+    mii.hbmpItem = HBMMENU_CALLBACK;
     InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
 
     mii.fMask = MIIM_FTYPE;
@@ -501,14 +610,15 @@ void do_startmenu(HWND hwnd)
     InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
 
     LoadStringW(NULL, IDS_EXIT_LABEL, label, ARRAY_SIZE(label));
-    mii.fMask = MIIM_STRING|MIIM_ID;
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
     mii.dwTypeData = label;
     mii.wID = MENU_ID_EXIT;
+    mii.hbmpItem = HBMMENU_CALLBACK;
     InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
 
     mi.cbSize = sizeof(mi);
-    mi.fMask = MIM_STYLE;
-    mi.dwStyle = MNS_NOTIFYBYPOS;
+    mi.fMask = MIM_STYLE | MIM_APPLYTOSUBMENUS;
+    mi.dwStyle = MNS_NOTIFYBYPOS | MNS_AUTODISMISS;
     SetMenuInfo(root_menu.menuhandle, &mi);
 
     GetWindowRect(hwnd, &rc);
@@ -521,5 +631,28 @@ void do_startmenu(HWND hwnd)
         rc.left, rc.top, hwnd, &tpm))
     {
         ERR( "couldn't display menu\n" );
+    }
+    else
+    {
+        menu_window = FindWindowW(L"#32768", NULL);
+        if (menu_window)
+        {
+            hdc = GetDC(menu_window);
+            GetWindowRect(menu_window, &menu_rect);
+            
+            hbrush_bg = CreateSolidBrush(RGB(45, 45, 45));
+            hbrush_border = CreateSolidBrush(RGB(90, 90, 90));
+            hpen = CreatePen(PS_SOLID, 1, RGB(90, 90, 90));
+            
+            SelectObject(hdc, hbrush_bg);
+            SelectObject(hdc, hpen);
+            
+            RoundRect(hdc, 0, 0, menu_rect.right - menu_rect.left, menu_rect.bottom - menu_rect.top, 8, 8);
+            
+            DeleteObject(hbrush_bg);
+            DeleteObject(hbrush_border);
+            DeleteObject(hpen);
+            ReleaseDC(menu_window, hdc);
+        }
     }
 }
